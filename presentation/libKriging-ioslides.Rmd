@@ -257,8 +257,8 @@ th = np.logspace(-2, 0.5, 120)
 ll = [k.logLikelihoodFun(np.array([[t]]), return_grad=False)[0] for t in th]   # LL(θ), gradient optional
 ```
 
-```{python llprof-plot, echo = FALSE, fig.height = 2.1}
-fig, ax = plt.subplots(figsize=(10, 2.0))
+```{python llprof-plot, echo = FALSE, fig.height = 2.0}
+fig, ax = plt.subplots(figsize=(10, 1.9), layout="constrained")
 ax.semilogx(th, ll, color=BLUE, lw=2); ax.axvline(k.theta()[0], color=RED, ls="--", label="fitted θ")
 ax.set_xlabel("θ"); ax.set_ylabel("LL(θ)"); ax.legend(); plt.show()
 ```
