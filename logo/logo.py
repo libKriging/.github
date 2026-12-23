@@ -33,10 +33,17 @@ def icon():
     return (f'<clipPath id="h"><path d="{h}"/></clipPath><path d="{h}" fill="{NAVY}"/><g clip-path="url(#h)" fill="none" stroke-width="3.5" stroke-opacity=".85">'
             + "".join(f'<path stroke="{cols[i % 3]}" d="{path(px, f(m + L @ Z[:, i]))}"/>' for i in range(9)) + "</g>"
             + f'<path d="{h}" fill="none" stroke="{BLUE}" stroke-width="9" stroke-linejoin="round"/>' + "".join(dot(14 + 172 * a, f(b), 11, ORANGE, NAVY, 4) for a, b in zip(X, y)))
+def small():
+    """Simplified icon for small sizes (favicon): same observations, mean and interval instead of the simulations."""
+    X = np.array([.2, .52, .82]); y = np.array([.45, -.5, .35]); x = np.linspace(0, 1, 49); m, s, _ = gp(X, y, x, .3); f = lambda v: 100 - 78 * v
+    h = "M100,6L181.4,53V147L100,194L18.6,147V53Z"; px = 14 + 172 * x; lo, hi = f(m - 1.5 * s), f(m + 1.5 * s)
+    return (f'<clipPath id="s"><path d="{h}"/></clipPath><path d="{h}" fill="{NAVY}" stroke="{BLUE}" stroke-width="10" stroke-linejoin="round"/>'
+            f'<g clip-path="url(#s)"><path fill="{BLUE}" d="{path(px, hi)}{path(px[::-1], lo[::-1], False)}Z"/><path fill="none" stroke="#fff" stroke-width="13" d="{path(px, f(m))}"/></g>'
+            + "".join(dot(14 + 172 * a, f(b), 17, ORANGE, NAVY, 5) for a, b in zip(X, y)))
 def svg(b, w=200, h=200): return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}">{b}</svg>'
 def full(dark=False):
     c = "#fff" if dark else NAVY; t1, w1 = text("lib", 225, 135, 100, "#7fb0ff" if dark else BLUE, "regular"); t2, w2 = text("Kriging", 225 + w1 + 7, 135, 100, c)
     return svg(icon() + t1 + t2, int(225 + w1 + w2 + 25))
-for name, content in {"libkriging-icon": svg(icon()), "libkriging": full(), "libkriging-dark": full(True)}.items():
+for name, content in {"libkriging-icon": svg(icon()), "libkriging-icon-small": svg(small()), "libkriging": full(), "libkriging-dark": full(True)}.items():
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name + ".svg"), "w") as fh:
         fh.write(content + "\n")
