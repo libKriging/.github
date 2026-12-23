@@ -1,0 +1,5 @@
+# pylibkriging 2.0 is not on PyPI yet: wheel of the pre-release (replace by pylibkriging==2.0.0 once published)
+pylibkriging @ https://github.com/libKriging/libKriging/releases/download/v2.0.0-rc5/pylibkriging-2.0.0rc5-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+numpy==2.5.5
+matplotlib==3.11.2
+scikit-learn==1.10.0
