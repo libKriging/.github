@@ -1,4 +1,7 @@
-## libKriging
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/libKriging/.github/main/logo/libkriging-dark.svg">
+  <img alt="libKriging" src="https://raw.githubusercontent.com/libKriging/.github/main/logo/libkriging.svg" height="120">
+</picture>
 
 This organization is dedicated to the libKriging project: a C++ library for Kriging / Gaussian process regression, with bindings for Python, R, Julia, Octave and Matlab. It targets fast and robust surrogate models for design of experiments, Bayesian optimization and machine learning.
 
