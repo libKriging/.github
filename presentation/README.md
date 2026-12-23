@@ -1,8 +1,8 @@
 # libKriging 2 presentation
 
-Slides: [libKriging-ioslides.pdf](https://github.com/libKriging/.github/blob/presentation-pdf/libKriging-ioslides.pdf)
+Slides: [TL_DR.pdf](https://github.com/libKriging/.github/blob/presentation-pdf/TL_DR.pdf)
 
-- `libKriging-ioslides.Rmd`: source (R Markdown / ioslides, Python code run through reticulate).
+- `TL_DR.Rmd`: source (R Markdown / ioslides, Python code run through reticulate).
 - `data/`, `img/`: benchmark results and figures. `data/*.csv` are written by `bench.py`; `data/duqling*` and
   `img/scalability_*.png` are copies from `bench/duqling` and `docs/math/images` of
   [libKriging](https://github.com/libKriging/libKriging).
@@ -13,7 +13,7 @@ request, on the branch `presentation-pdf` once merged. The benchmarks are not ru
 
 ```shell
 # R: rmarkdown, reticulate; Python: requirements.txt (Python 3.12, Linux x86-64)
-RETICULATE_PYTHON=$(which python3) Rscript -e 'rmarkdown::render("libKriging-ioslides.Rmd")'
+RETICULATE_PYTHON=$(which python3) Rscript -e 'rmarkdown::render("TL_DR.Rmd")'
 # Node.js: playwright; poppler-utils, ImageMagick; font of the figures: Inter (fonts-inter)
 node make-pdf.js
 ```

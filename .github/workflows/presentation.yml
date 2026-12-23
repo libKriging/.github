@@ -1,6 +1,6 @@
 name: Presentation
 
-# Renders presentation/libKriging-ioslides.Rmd to PDF. On a pull request the result is only an artifact of the run; on
+# Renders presentation/TL_DR.Rmd to PDF. On a pull request the result is only an artifact of the run; on
 # main it is published on the branch presentation-pdf, which profile/README.md links. That branch holds a single commit,
 # replaced each time: the PDF (5 MB) does not accumulate in the history.
 on:
@@ -56,20 +56,20 @@ jobs:
         working-directory: presentation
         run: |
           export RETICULATE_PYTHON=$(which python)
-          Rscript -e 'rmarkdown::render("libKriging-ioslides.Rmd")'
+          Rscript -e 'rmarkdown::render("TL_DR.Rmd")'
 
       - name: Make the PDF
         working-directory: presentation
         run: |
           node make-pdf.js
-          pdfinfo libKriging-ioslides.pdf
+          pdfinfo TL_DR.pdf
 
       - uses: actions/upload-artifact@v4
         with:
           name: presentation
           if-no-files-found: error
           path: |
-            presentation/libKriging-ioslides.pdf
+            presentation/TL_DR.pdf
             presentation/libKriging-slides.png
 
   publish:
@@ -93,7 +93,7 @@ jobs:
           git init -q -b presentation-pdf
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add README.md libKriging-ioslides.pdf libKriging-slides.png
+          git add README.md TL_DR.pdf libKriging-slides.png
           git commit -q -m "Presentation built from ${GITHUB_SHA}"
           gh auth setup-git
           git push --force "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" presentation-pdf

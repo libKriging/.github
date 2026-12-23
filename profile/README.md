@@ -2,13 +2,13 @@
 
 This organization is dedicated to the libKriging project: a C++ library for Kriging / Gaussian process regression, with bindings for Python, R, Julia, Octave and Matlab. It targets fast and robust surrogate models for design of experiments, Bayesian optimization and machine learning.
 
-[Documentation](https://libkriging.readthedocs.io) · [Gallery of examples](https://libkriging.github.io/gallery/) · [Source code](https://github.com/libKriging/libKriging) · [Releases](https://github.com/libKriging/libKriging/releases) · [Slides (PDF)](https://github.com/libKriging/.github/blob/presentation-pdf/libKriging-ioslides.pdf)
+[Documentation](https://libkriging.readthedocs.io) · [Gallery of examples](https://libkriging.github.io/gallery/) · [Source code](https://github.com/libKriging/libKriging) · [Releases](https://github.com/libKriging/libKriging/releases) · [Slides (PDF)](https://github.com/libKriging/.github/blob/presentation-pdf/TL_DR.pdf)
 
 ## Presentation
 
-[![Slides of the libKriging 2 presentation](https://raw.githubusercontent.com/libKriging/.github/presentation-pdf/libKriging-slides.png)](https://github.com/libKriging/.github/blob/presentation-pdf/libKriging-ioslides.pdf)
+[![Slides of the libKriging 2 presentation](https://raw.githubusercontent.com/libKriging/.github/presentation-pdf/libKriging-slides.png)](https://github.com/libKriging/.github/blob/presentation-pdf/TL_DR.pdf)
 
-[**libKriging 2 slides (PDF)**](https://github.com/libKriging/.github/blob/presentation-pdf/libKriging-ioslides.pdf): features, mathematical background, Python examples, comparison with other packages ([source](https://github.com/libKriging/.github/tree/main/presentation)).
+[**libKriging 2 slides (PDF)**](https://github.com/libKriging/.github/blob/presentation-pdf/TL_DR.pdf): features, mathematical background, Python examples, comparison with other packages ([source](https://github.com/libKriging/.github/tree/main/presentation)).
 
 ## Features
 

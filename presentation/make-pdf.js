@@ -1,4 +1,4 @@
-// libKriging-ioslides.html -> libKriging-ioslides.pdf (one page per slide, same layout as on screen)
+// TL_DR.html -> TL_DR.pdf (one page per slide, same layout as on screen)
 // and libKriging-slides.png (preview linked from the organization page).
 // The print mode of ioslides changes the layout, hence one PDF per slide, merged with pdfunite.
 // Usage: node make-pdf.js   (requires playwright; pdfunite, pdftoppm: poppler-utils; montage: ImageMagick)
@@ -12,7 +12,7 @@ const PREVIEW = [1, 13, 22, 24, 26, 36]; // slides shown in the preview
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: size });
   await page.emulateMedia({ media: 'screen' });
-  await page.goto('file://' + path.join(__dirname, 'libKriging-ioslides.html'));
+  await page.goto('file://' + path.join(__dirname, 'TL_DR.html'));
   await page.waitForFunction(() => window.MathJax && MathJax.Hub && MathJax.Hub.queue.pending === 0 && document.querySelector('.MathJax, .MathJax_SVG'));
   await page.addStyleTag({ content: `
     * { transition: none !important; animation: none !important; }
@@ -36,7 +36,7 @@ const PREVIEW = [1, 13, 22, 24, 26, 36]; // slides shown in the preview
     await page.keyboard.press('ArrowRight');
   }
   await browser.close();
-  const pdf = path.join(__dirname, 'libKriging-ioslides.pdf');
+  const pdf = path.join(__dirname, 'TL_DR.pdf');
   execFileSync('pdfunite', [...pdfs, pdf]);
   const pngs = PREVIEW.map(i => {
     const out = path.join(tmp, 'p' + i);

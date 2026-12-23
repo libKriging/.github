@@ -1,4 +1,4 @@
-"""Timing / accuracy data for libKriging-ioslides.Rmd (written to data/*.csv).
+"""Timing / accuracy data for TL_DR.Rmd (written to data/*.csv).
 
 Usage: python bench.py [large|update|sklearn|moon ...]   (default: all)
 Requires pylibkriging >= 2.0, numpy, scikit-learn. Run on an otherwise idle machine.
