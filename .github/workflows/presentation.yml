@@ -6,9 +6,9 @@ name: Presentation
 on:
   push:
     branches: [main]
-    paths: ['presentation/**', '.github/workflows/presentation.yml']
+    paths: ['presentation/**', 'logo/**', '.github/workflows/presentation.yml']
   pull_request:
-    paths: ['presentation/**', '.github/workflows/presentation.yml']
+    paths: ['presentation/**', 'logo/**', '.github/workflows/presentation.yml']
   workflow_dispatch:
 
 permissions:

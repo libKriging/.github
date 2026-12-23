@@ -21,6 +21,8 @@ pre b span { color: #000 !important; }
 .tiny  { font-size: 65%; }
 .col2 { columns: 2; -webkit-columns: 2; }
 slides > slide { overflow: hidden; }
+slides > slide.title-slide { background-image: url("`r knitr::image_uri('../logo/libkriging-icon.svg')`") !important;
+  background-repeat: no-repeat !important; background-position: 106px 70px !important; background-size: 200px !important; }
 </style>
 
 ```{r setup, include = FALSE}
