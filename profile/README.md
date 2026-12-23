@@ -2,6 +2,14 @@
 
 This organization is dedicated to libKriging project: a C++ library for Kriging/Gaussian process regression.
 
+## Presentation
+
+[![Slides of the libKriging 2 presentation](https://raw.githubusercontent.com/libKriging/.github/main/profile/libKriging-slides.png)](https://github.com/libKriging/.github/blob/main/presentation/libKriging-ioslides.pdf)
+
+[**libKriging 2 slides (PDF)**](https://github.com/libKriging/.github/blob/main/presentation/libKriging-ioslides.pdf): features, mathematical background, Python examples, comparison with other packages ([R Markdown source](https://github.com/libKriging/.github/tree/main/presentation)).
+
+## Features
+
 Main features of libKriging are:
 
 * Standard implementation of most common kriging: 

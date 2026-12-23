@@ -1,0 +1,959 @@
+---
+title: "libKriging 2"
+subtitle: "Fast, robust Kriging / Gaussian processes for C++, Python, R, Julia, Octave and Matlab"
+author: "libKriging"
+date: "`r format(Sys.Date(), '%Y-%m-%d')`"
+output:
+  ioslides_presentation:
+    widescreen: true
+    smaller: true
+    self_contained: true
+params:
+  python: ""   # Python interpreter with pylibkriging >= 2.0, numpy, matplotlib, scikit-learn
+---
+
+<style>
+pre { font-size: 14px; line-height: 1.22em; }
+table { font-size: 15px; }
+pre b { font-weight: 800; color: #000; }
+pre b span { color: #000 !important; }
+.small { font-size: 80%; }
+.tiny  { font-size: 65%; }
+.col2 { columns: 2; -webkit-columns: 2; }
+slides > slide { overflow: hidden; }
+</style>
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.align = "center", comment = "#>", fig.width = 10, fig.height = 3.6,
+                      results = "hide", collapse = TRUE)
+py <- if (nzchar(params$python)) params$python else Sys.getenv("RETICULATE_PYTHON")
+if (nzchar(py)) reticulate::use_python(py, required = TRUE)
+duq <- "data/duqling"
+img <- "img"
+```
+
+```{python pysetup, include = FALSE}
+import time, warnings, csv
+import numpy as np
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import pylibkriging as lk
+warnings.filterwarnings("ignore")
+BLUE, RED, ORANGE, TEAL, GREY = "#2a6fdb", "#d1495b", "#edae49", "#00798c", "#555555"
+plt.rcParams.update({"figure.dpi": 110, "axes.spines.top": False, "axes.spines.right": False,
+                     "font.size": 11, "legend.frameon": False})
+def band(ax, x, m, s, col=BLUE, lab="95 % CI"):
+    ax.fill_between(x.ravel(), m - 1.96 * s, m + 1.96 * s, color=col, alpha=0.18, lw=0, label=lab)
+def read_csv(name):
+    with open(f"data/{name}") as fh:
+        r = list(csv.DictReader(fh))
+    return {k: np.array([row[k] for row in r], dtype=float if k != "method" else object) for k in r[0]}
+f = lambda x: 1 - 0.5 * (np.sin(12 * x) / (1 + x) + 2 * np.cos(7 * x) * x**5 + 0.7)
+def branin(X):
+    x1, x2 = 15 * X[:, 0] - 5, 15 * X[:, 1]
+    return (x2 - 5.1 / (4 * np.pi**2) * x1**2 + 5 / np.pi * x1 - 6)**2 + 10 * (1 - 1 / (8 * np.pi)) * np.cos(x1) + 10
+```
+
+## Outline
+
+1. libKriging 2 in a nutshell
+2. Mathematical background (from `docs/math`), each part illustrated in Python
+    - model and kernels; fitting objectives LL, LOO, LMP; observation noise
+    - prediction, simulation, incremental updates
+    - warpings: continuous, discrete, neural; large designs
+3. scikit-learn integration
+4. Comparison with other Python packages
+5. Focus: the emulator benchmark of Rumsey, Gibson, Francom & Morris (arXiv:2512.09060), in R
+
+<div class="small">
+Every Python figure is produced by the code shown, run with `pylibkriging`
+`r reticulate::py_eval("lk.__version__")` when the document is rendered. Benchmark figures are read
+from `data/*.csv`, written by `bench.py`.
+</div>
+
+# libKriging 2 in a nutshell
+
+## Positioning
+
+- **C++ library** for Kriging / Gaussian process (GP) regression: fit, predict, conditional
+  simulation, incremental update.
+- **Performance first**
+    - compiled core on **Armadillo** (BLAS/LAPACK), no interpreter in the inner loops;
+    - **analytic gradients** of every objective, **L-BFGS-B** optimizer;
+    - **OpenMP** parallel multi-start (`optim="BFGS4"`), simulation and prediction;
+    - Cholesky factor cached and reused by `predict`, `simulate`, `update`;
+    - Vecchia, Nystrom, nested Kriging for large designs;
+    - robust fits by default: multi-start, safeguards on flat likelihoods and bounds.
+- **One core, six languages**: C++, **Python** (`pylibkriging`), R (`rlibkriging`), Julia,
+  Octave, Matlab — same numerical results; models exchanged with `save()` / `load()` (JSON).
+- Apache 2.0 license.
+
+## Documentation and gallery
+
+<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px 24px; font-size: 15px; line-height: 1.35;">
+<div>**Documentation**: installation, API reference, mathematical background<br><https://libkriging.readthedocs.io></div>
+<div>**Gallery**: 21 executed notebooks (Python, R, Octave, Julia), each checked against a reference<br><https://libkriging.github.io/gallery></div>
+<div><a href="https://libkriging.readthedocs.io"><img src="img/site-readthedocs.png" style="width: 100%; border: 1px solid #ccc;"></a></div>
+<div><a href="https://libkriging.github.io/gallery/"><img src="img/site-gallery.png" style="width: 100%; border: 1px solid #ccc;"></a></div>
+</div>
+
+<div class="tiny">Option names of version 2 (`method=`, `optim=`…): `bindings/README.md` in the repository.</div>
+
+## One core, six languages: the same fit
+
+<div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 18px;">
+<div>
+**Python** (`pip install pylibkriging`)
+
+<pre class='prettyprint lang-python'>import numpy as np, pylibkriging as lk
+X = np.random.rand(20, 2)
+y = np.sin(3 * X[:, 0]) + X[:, 1]**2
+k = lk.<b>Kriging</b>(y, X, "matern5_2")
+m, s, *_ = k.<b>predict</b>(Xn, return_stdev=True)
+k.<b>save</b>("k.json")</pre>
+</div>
+<div>
+**R** (`install.packages("rlibkriging")`)
+
+<pre class='prettyprint lang-r'>library(rlibkriging)
+X &lt;- matrix(runif(40), ncol = 2)
+y &lt;- sin(3 * X[, 1]) + X[, 2]^2
+k &lt;- <b>Kriging</b>(y, X, kernel = "matern5_2")
+p &lt;- <b>predict</b>(k, Xn, return_stdev = TRUE)
+k_py &lt;- <b>load</b>("k.json")   # saved in Python</pre>
+</div>
+<div>
+**Octave / Matlab** (archive from the GitHub releases)
+
+<pre class='prettyprint lang-matlab'>untar("mLibKriging_&lt;version&gt;_&lt;OS&gt;.tgz", "mlk")
+addpath("mlk")
+X = rand(20, 2);
+y = sin(3 * X(:, 1)) + X(:, 2).^2;
+k = <b>Kriging</b>(y, X, "matern5_2");
+[m, s] = k.<b>predict</b>(Xn, true, false, false);</pre>
+</div>
+<div>
+**Julia** (`JLibKriging`)
+
+<pre class='prettyprint lang-julia'>using JLibKriging
+X = rand(20, 2)
+y = sin.(3 .* X[:, 1]) .+ X[:, 2] .^ 2
+k = <b>Kriging</b>(y, X, "matern5_2")
+p = <b>predict</b>(k, Xn; return_stdev=true)</pre>
+</div>
+</div>
+
+<div class="small">Same C++ core, same defaults (`regmodel="constant"`, `optim="BFGS4"`, `objective="LL"`), same
+fitted values. Every method per language: `bindings/README.md`. The Linux Octave archive is built for Octave 6
+(Ubuntu 22.04); for another version, build from source.</div>
+
+## Classes and operations
+
+| Class | Purpose | Main options |
+|---|---|---|
+| `Kriging` | base GP | `kernel`, `regmodel`, `objective` (`"LL"`/`"LOO"`/`"LMP"`), `noise` (`None` / `"nugget"` / variances), `method` (`"exact"`/`"vecchia(m)"`/`"nystrom(k)"`) |
+| `WarpKriging` | GP on warped inputs | one warping per column: `affine`, `boxcox`, `kumaraswamy`, `neural_mono(H)`, `knots(K)`, `mlp(...)`, `categorical(L,q)`, `ordinal(L)` |
+| `MLPKriging` | deep kernel | joint neural network on all inputs + GP kernel |
+| `NestedKriging` | very large n | p groups + aggregation (`PoE`, `gPoE`, `BCM`, `rBCM`, `NK`) |
+| `Kriging.subsetOfData` | design reduction | k-means, real points kept |
+
+Shared operations: `predict` (mean, standard deviation, covariance, derivatives), `simulate`,
+`update`, `update_simulate`, `logLikelihood`, `leaveOneOut`, `logMargPost`, `save` / `load`.
+
+## A first model
+
+```{python first}
+import pylibkriging as lk
+X = np.array([0.0, 0.25, 0.33, 0.45, 0.5, 0.75, 1.0]).reshape(-1, 1)
+y = f(X).ravel()
+k = lk.Kriging(y, X, "matern5_2")           # defaults: regmodel="constant", optim="BFGS4", objective="LL"
+x = np.linspace(0, 1, 301).reshape(-1, 1)
+m, s, cov, dm, ds = k.predict(x, return_stdev=True)
+k.theta(), k.sigma2(), k.beta()             # fitted hyperparameters
+```
+
+```{python first-plot, echo = FALSE, fig.height = 2.6}
+fig, ax = plt.subplots(figsize=(10, 2.5))
+ax.plot(x, f(x), "--", color=GREY, label="true function"); band(ax, x, m, s)
+ax.plot(x, m, color=BLUE, lw=2, label="mean"); ax.plot(X, y, "ko", label="observations")
+ax.set_title(f"θ = {k.theta()[0]:.3f}, σ² = {k.sigma2():.3f}, β = {k.beta()[0]:.3f}", fontsize=11)
+ax.legend(ncol=4, loc="lower left"); plt.show()
+```
+
+# Mathematical background
+
+## Model
+
+$$
+y(x) = f(x)^\top \beta + Z(x), \qquad Z \sim \mathcal{GP}\big(0,\ \sigma^2 \rho(x, x'; \theta)\big),
+\qquad \rho(x - x'; \theta) = \prod_{k=1}^d \rho_1\!\left(\frac{x_k - x'_k}{\theta_k}\right)
+$$
+
+- **Trend** $f(x)^\top\beta$ (`regmodel`): `"none"`, `"constant"`, `"linear"`,
+  `"interactive"`, `"quadratic"`.
+- **Correlation**: separable, one range $\theta_k$ per input (ARD).
+- $\beta$ and $\sigma^2$ are **profiled** in closed form: only $\theta$ (and the nugget share) is optimized.
+
+```{python trend, echo = FALSE, fig.height = 2.3}
+Xs = np.linspace(0, 1, 6).reshape(-1, 1); ys = 2 * Xs.ravel() + 0.3 * np.sin(8 * Xs.ravel())
+xx = np.linspace(-0.3, 1.3, 300).reshape(-1, 1)
+fig, axs = plt.subplots(1, 2, figsize=(10, 2.2), sharey=True)
+for ax, reg in zip(axs, ["constant", "linear"]):
+    mk = lk.Kriging(ys, Xs, "matern5_2", regmodel=reg)
+    mm, ss, *_ = mk.predict(xx, return_stdev=True)
+    band(ax, xx, mm, ss); ax.plot(xx, mm, color=BLUE, lw=2); ax.plot(Xs, ys, "ko")
+    ax.axvspan(-0.3, 0, color=GREY, alpha=0.08); ax.axvspan(1, 1.3, color=GREY, alpha=0.08)
+    ax.set_title(f'regmodel="{reg}": extrapolation goes back to the trend', fontsize=11)
+plt.show()
+```
+
+## Kernels (`kernel`)
+
+<div class="small">
+
+| `kernel` | $\rho_1(u)$ | Sample path regularity |
+|---|---|---|
+| `"gauss"` | $e^{-u^2/2}$ | $C^\infty$ (correlation matrix quickly ill-conditioned) |
+| `"matern5_2"` | $(1+\sqrt5|u|+\tfrac53u^2)e^{-\sqrt5|u|}$ | twice differentiable — **recommended default** |
+| `"matern3_2"` | $(1+\sqrt3|u|)e^{-\sqrt3|u|}$ | once differentiable |
+| `"exp"` | $e^{-|u|}$ | continuous, not differentiable |
+
+</div>
+
+```{python kernels, echo = FALSE, fig.height = 2.7}
+rho = {"gauss": lambda u: np.exp(-u**2 / 2),
+       "matern5_2": lambda u: (1 + np.sqrt(5) * u + 5 * u**2 / 3) * np.exp(-np.sqrt(5) * u),
+       "matern3_2": lambda u: (1 + np.sqrt(3) * u) * np.exp(-np.sqrt(3) * u),
+       "exp": lambda u: np.exp(-u)}
+cols = [BLUE, RED, ORANGE, TEAL]
+u = np.linspace(0, 3, 300); t = np.linspace(0, 1, 400); rng = np.random.default_rng(3)
+z = rng.standard_normal(len(t))
+fig, axs = plt.subplots(1, 2, figsize=(10, 2.5))
+for (name, r), c in zip(rho.items(), cols):
+    axs[0].plot(u, r(u), color=c, lw=2, label=name)
+    C = r(np.abs(t[:, None] - t[None, :]) / 0.2) + 1e-8 * np.eye(len(t))
+    axs[1].plot(t, np.linalg.cholesky(C) @ z, color=c, lw=1.4)
+axs[0].set_xlabel("u = |dx| / θ"); axs[0].set_title("correlation ρ₁(u)", fontsize=11); axs[0].legend()
+axs[1].set_title("one prior sample path per kernel (θ = 0.2, same random draw)", fontsize=11)
+plt.show()
+```
+
+## Concentrated log-likelihood (`objective="LL"`)
+
+**Meaning**: $\mathrm{LL}(\theta)$ is the log of the probability density of the observed $y$
+under the GP with ranges $\theta$. Maximizing it picks the ranges that make the data most
+probable — a maximum likelihood estimate, with $\beta$, $\sigma^2$ replaced by their best values for that $\theta$:
+$\hat\beta = (F^\top R^{-1} F)^{-1} F^\top R^{-1} y$,
+$\hat\sigma^2 = \tfrac1n (y - F\hat\beta)^\top R^{-1} (y - F\hat\beta)$
+
+$$
+\mathrm{LL}(\theta) = -\frac n2\Big[1 + \log 2\pi + \underbrace{\log\hat\sigma^2(\theta)}_{\text{data fit}}\Big] - \underbrace{\frac12 \log|R(\theta)|}_{\text{complexity}}
+$$
+
+```{python llprof}
+th = np.logspace(-2, 0.5, 120)
+ll = [k.logLikelihoodFun(np.array([[t]]), return_grad=False)[0] for t in th]   # LL(θ), gradient optional
+```
+
+```{python llprof-plot, echo = FALSE, fig.height = 2.1}
+fig, ax = plt.subplots(figsize=(10, 2.0))
+ax.semilogx(th, ll, color=BLUE, lw=2); ax.axvline(k.theta()[0], color=RED, ls="--", label="fitted θ")
+ax.set_xlabel("θ"); ax.set_ylabel("LL(θ)"); ax.legend(); plt.show()
+```
+
+## Three fitting objectives: what they measure
+
+<div style="display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 18px;">
+
+<div class="small">
+
+**`"LL"` — likelihood.** How probable are the data under the GP model? Uses the whole
+probabilistic model; efficient when the model is adequate.
+
+**`"LOO"` — leave-one-out error.** How well is each observation predicted by the others?
+$\mathrm{LOO}(\theta) = \frac1n \sum_i \big(y_i - \hat y_{-i}(x_i)\big)^2$, computed without
+refitting: $Q = R^{-1} - R^{-1}F(F^\top R^{-1}F)^{-1}F^\top R^{-1}$,
+$y_i - \hat y_{-i}(x_i) = (Qy)_i / Q_{ii}$ (Dubrule, 1983). Judges point predictions only, not
+the variance: more robust to a wrong kernel, more variable for small n.
+
+**`"LMP"` — log marginal posterior.** Bayesian: the most probable $\theta$ *given* the data,
+$\log p(\theta \mid y) = \log p(y \mid \theta) + \log p(\theta)$, with $\beta$ **integrated out**
+(its uncertainty is accounted for) and the "jointly robust" prior (Gu, Wang & Berger, 2018)
+$\log p(\theta) = a\log t - b\,t$, $t = \sum_k CL_k/\theta_k$, which rules out $\theta\to0$
+($R \to I$) and $\theta\to\infty$ ($R \to \mathbf 1\mathbf 1^\top$). RobustGaSP's default.
+
+</div>
+
+<div>
+
+```{python crit, echo = FALSE, fig.width = 4.4, fig.height = 4.6}
+fig, axs = plt.subplots(3, 1, figsize=(4.4, 4.6), sharex=True)
+for ax, (lab, fun, sgn), c in zip(axs, [("LL", k.logLikelihoodFun, 1), ("−LOO", k.leaveOneOutFun, -1),
+                                        ("LMP", k.logMargPostFun, 1)], [BLUE, ORANGE, TEAL]):
+    v = np.array([fun(np.array([[t]]), return_grad=False)[0] for t in th]) * sgn
+    ax.semilogx(th, v, color=c, lw=2); ax.set_ylabel(lab)
+    ax.axvline(th[np.nanargmax(v)], color=c, ls="--")
+axs[-1].set_xlabel("θ")
+fig.suptitle("Same data, three objectives:\noptimum (dashed)", fontsize=11); plt.tight_layout(); plt.show()
+```
+
+</div>
+
+</div>
+
+## LMP: the jointly robust prior
+
+$$
+\log p(\theta) = a \log t - b\, t, \qquad t = \sum_k \frac{CL_k}{\theta_k}, \quad
+CL_k = \frac{\max X_k - \min X_k}{n^{1/d}}, \quad a = 0.2, \quad b = \frac{a + d}{n^{1/d}}
+$$
+
+$CL_k$ is the typical spacing of the design along input $k$: the prior is set from $n$ and $d$, no tuning.
+
+```{python jrprior, echo = FALSE, fig.height = 2.9}
+n_, d_ = len(y), 1
+CL = (X.max() - X.min()) / n_**(1 / d_); a_ = 0.2; b_ = (a_ + d_) / n_**(1 / d_)
+tt = np.logspace(-2.5, 2, 400)
+fig, axs = plt.subplots(1, 2, figsize=(10, 2.8))
+axs[0].semilogx(tt, a_ * np.log(tt) - b_ * tt, color=TEAL, lw=2)
+axs[0].set_xlabel("t = Σ CLₖ/θₖ"); axs[0].set_ylabel("log p(θ)")
+axs[0].annotate("θ → ∞\n(R → 11ᵀ)", (tt[15], a_ * np.log(tt[15]) - b_ * tt[15]), xytext=(15, -25), textcoords="offset points", fontsize=9)
+axs[0].annotate("θ → 0\n(R → I)", (tt[-40], a_ * np.log(tt[-40]) - b_ * tt[-40]), xytext=(-70, -5), textcoords="offset points", fontsize=9)
+axs[0].set_title(f"prior in t (d = 1, n = {n_}: a = 0.2, b = {b_:.2f})", fontsize=10)
+lp = a_ * np.log(CL / th) - b_ * CL / th
+llv = np.array(ll); lmpv = np.array([k.logMargPostFun(np.array([[t]]), return_grad=False)[0] for t in th])
+for v, c, lab in [(llv, BLUE, "LL"), (lp, TEAL, "log prior"), (lmpv, RED, "LMP")]:
+    axs[1].semilogx(th, v - np.max(v), color=c, lw=2, label=lab)
+axs[1].set_ylim(-8, 0.5); axs[1].set_xlabel("θ"); axs[1].legend(fontsize=9)
+axs[1].set_title("first model (7 points): curves shifted to max 0", fontsize=10)
+plt.tight_layout(); plt.show()
+```
+
+<div class="tiny">The prior vanishes at both ends: it pushes θ away from the identity matrix (every point independent) and from the
+all-ones matrix (a constant), where a likelihood can be flat with few points. LMP also integrates β out, hence a curve
+that differs from LL + prior.</div>
+
+## Leave-one-out diagnostics: `leaveOneOutVec`
+
+```{python loo}
+X2 = np.random.default_rng(0).uniform(size=(30, 1)); y2 = f(X2).ravel()
+k2 = lk.Kriging(y2, X2, "matern5_2")
+yloo, sloo = k2.leaveOneOutVec(k2.theta())    # n exact LOO predictions, one factorization
+k2.leaveOneOut()                              # LOO(θ̂) criterion
+```
+
+```{python loo-plot, echo = FALSE, fig.height = 2.8}
+fig, axs = plt.subplots(1, 2, figsize=(10, 2.7))
+axs[0].errorbar(y2, yloo.ravel(), yerr=1.96 * sloo.ravel(), fmt="o", color=BLUE, ecolor="#2a6fdb55")
+axs[0].plot([y2.min(), y2.max()], [y2.min(), y2.max()], color=GREY)
+axs[0].set_xlabel("observed"); axs[0].set_ylabel("LOO prediction")
+zs = (y2 - yloo.ravel()) / sloo.ravel()
+axs[1].axhspan(-1.96, 1.96, color=BLUE, alpha=0.12); axs[1].plot(X2.ravel(), zs, "o", color=BLUE)
+axs[1].axhline(0, color=GREY, lw=0.8); axs[1].set_xlabel("x")
+axs[1].set_title(f"standardized LOO residuals: {np.mean(np.abs(zs) < 1.96):.0%} within ±1.96", fontsize=11)
+plt.show()
+```
+
+## Observation noise (`noise=`)
+
+$$
+R_{\text{none}} = \rho(\theta), \quad R_{\text{nugget}} = \alpha\,\rho(\theta) + (1-\alpha) I,
+\ \alpha = \tfrac{\sigma^2}{\sigma^2+\tau^2}, \quad
+R_{\text{het}} = \rho(\theta) + \mathrm{diag}(\tau_i^2)/\sigma^2
+$$
+
+```{python noise}
+rng = np.random.default_rng(1)
+Xb = np.sort(rng.uniform(size=(25, 1)), axis=0)
+yb = f(Xb).ravel() + rng.normal(scale=0.08, size=25)                   # noise variance τ² = 0.0064
+k0 = lk.Kriging(yb, Xb, "matern5_2")                                   # interpolation
+kn = lk.Kriging(yb, Xb, "matern5_2", noise="nugget")                   # τ² estimated: kn.nugget()
+kh = lk.Kriging(yb, Xb, "matern5_2", noise=np.full(25, 0.08**2))       # known τ²ᵢ
+```
+
+```{python noise-plot, echo = FALSE, fig.height = 2.4}
+models = {"noise=None": k0, f'noise="nugget" (τ²={kn.nugget():.4f})': kn, "noise=τ²ᵢ": kh}
+fig, axs = plt.subplots(1, 3, figsize=(10, 2.35), sharey=True)
+xb = np.sort(np.r_[x.ravel(), Xb.ravel()]).reshape(-1, 1)          # prediction grid incl. the fit points
+for ax, (lab, mk) in zip(axs, models.items()):
+    mm, ss, *_ = mk.predict(xb, return_stdev=True)
+    mi = mk.predict(Xb, return_stdev=False)[0]
+    band(ax, xb, mm, ss); ax.plot(xb, mm, color=BLUE); ax.plot(x, f(x), "--", color=GREY)
+    ax.vlines(Xb.ravel(), yb, mi, color=RED, lw=1.2)
+    ax.plot(Xb, yb, "ko", ms=4, label="observation"); ax.plot(Xb, mi, "o", mfc="white", mec=RED, ms=5, label="mean at xᵢ")
+    ax.set_title(f"{lab}: max |yᵢ − m(xᵢ)| = {np.max(np.abs(yb - mi)):.3f}", fontsize=10)
+axs[0].legend(loc="lower left", fontsize=8); plt.tight_layout(); plt.show()
+```
+
+<div class="tiny">Without noise model the mean passes exactly through every observation (red segments of length 0),
+including the noise; with a noise model it smooths them.</div>
+
+## Prediction: universal Kriging
+
+$$
+m(X_n) = F_n\hat\beta + r_n^\top R^{-1}(y - F\hat\beta), \qquad U = F_n^\top - F^\top R^{-1} r_n
+$$
+$$
+\Sigma(X_n) = \sigma^2\Big(R_{nn} - r_n^\top R^{-1} r_n + U^\top (F^\top R^{-1} F)^{-1} U\Big)
+$$
+
+The last term accounts for the uncertainty on $\beta$. `predict` also returns covariance and derivatives.
+
+```{python pred}
+xg = np.linspace(0, 1, 60).reshape(-1, 1)
+m, s, cov, dm, ds = k.predict(xg, return_stdev=True, return_cov=True, return_deriv=True)
+```
+
+```{python pred-plot, echo = FALSE, fig.height = 2.4}
+fig, axs = plt.subplots(1, 2, figsize=(10, 2.3))
+axs[0].plot(xg, m, color=BLUE, lw=2, label="m(x)"); axs[0].plot(xg, dm.ravel() / 10, color=RED, label="dm/dx (÷10)")
+axs[0].plot(X, y, "ko"); axs[0].legend()
+im = axs[1].imshow(cov, extent=[0, 1, 1, 0], cmap="Blues"); fig.colorbar(im, ax=axs[1])
+axs[1].set_title("posterior covariance Σ(xᵢ, xⱼ)", fontsize=11); plt.show()
+```
+
+## Incremental updates: one identity, the Schur complement
+
+$$
+\begin{bmatrix} A & B\\ B^\top & C\end{bmatrix} = L L^\top,\quad
+L = \begin{bmatrix} L_A & 0\\ (L_A^{-1}B)^\top & \mathrm{chol}(S)\end{bmatrix},\quad
+S = C - B^\top A^{-1}B
+$$
+
+- **`update(y_u, X_u)`**: $A = R$ already factorized, only the $n_u \times n_u$ block $S$ is new:
+  $O(n^2 n_u + n_u^3)$ instead of $O((n+n_u)^3)$; `refit=True` also re-optimizes $\theta$.
+- **`update_simulate(y_u, X_u)`**: paths drawn by `simulate(..., will_update=True)` are
+  corrected to honour new observations, instead of being drawn again.
+
+Same algebra for prediction: the posterior covariance is the Schur complement of $\sigma^2 R$ in the
+joint covariance of $(y, Y(X_n))$.
+
+## `update_simulate` in action
+
+```{python sim}
+S0 = k.simulate(nsim=30, seed=123, X=x, will_update=True)   # (301, 30) conditional paths
+Xu = np.array([[0.88]]); yu = f(Xu).ravel()                 # a new real observation
+S1 = k.update_simulate(yu, Xu)                              # the same paths, conditioned on it
+```
+
+```{python sim-plot, echo = FALSE, fig.height = 3}
+fig, axs = plt.subplots(1, 2, figsize=(10, 2.9), sharey=True)
+for ax, S, t in zip(axs, [S0, S1], ["simulate", "update_simulate(y_u, X_u): no new draw"]):
+    ax.plot(x, S, color=BLUE, alpha=0.25, lw=0.8); ax.plot(X, y, "ko"); ax.set_title(t, fontsize=11)
+axs[1].plot(Xu, yu, "o", color=RED, ms=8); plt.show()
+```
+
+## Incremental updates: cost against starting again
+
+```{python upd-api, eval = FALSE}
+k.update(y_u, X_u, refit=False)   # vs lk.Kriging(y_all, X_all, optim="none", parameters=<same θ, σ²>)
+k.update_simulate(y_u, X_u)       # vs simulate() on the enlarged model
+```
+
+```{python upd-plot, echo = FALSE, fig.height = 3.9}
+D = read_csv("update.csv"); ns = np.unique(D["n"])
+def med(col, nu): return np.array([np.median(D[col][(D["n"] == n) & (D["n_u"] == nu)]) for n in ns])
+fig, axs = plt.subplots(2, 2, figsize=(10, 3.9), sharex=True)
+for row, nu in enumerate([10, 100]):
+    for ax, (ref, new, lref, lnew, title) in zip(axs[row], [
+            ("refactorize_s", "update_s", "new model, same θ", "update(refit=False)", f"model update, +{nu} points (s)"),
+            ("simulate_s", "update_simulate_s", "simulate again", "update_simulate", f"1000 paths at 500 points, +{nu} points (s)")]):
+        a, b = med(ref, nu), med(new, nu)
+        ax.loglog(ns, a, "o-", color=GREY, label=lref); ax.loglog(ns, b, "o-", color=BLUE, label=lnew)
+        for n, ya, r in zip(ns, b, a / b):
+            ax.annotate(f"÷{r:.1f}", (n, ya), textcoords="offset points", xytext=(0, -12), ha="center", fontsize=8, color=BLUE)
+        ax.set_ylim(min(b.min(), a.min()) / 3, max(a.max(), b.max()) * 1.6); ax.set_title(title, fontsize=10); ax.legend(fontsize=7, loc="upper left")
+        ax.minorticks_off(); ax.set_xticks(ns, [str(int(v)) for v in ns])
+for a in axs[1]: a.set_xlabel("n")
+plt.tight_layout(); plt.show()
+```
+
+<div class="tiny">÷r: time divided by r. d = 3, Matérn 5/2, median of 3 runs, 4 cores (`bench.py update`).
+Full refit (θ re-optimized): about 0.5 s at n = 250, 40 s at n = 2000.</div>
+
+## Sequential design with `update`
+
+```{python upd}
+ku = lk.Kriging(y, X, "matern5_2")
+for i in range(3):                                   # add the point of maximal variance
+    mm, ss, *_ = ku.predict(x, return_stdev=True)
+    xn = x[[np.argmax(ss)]]
+    ku.update(f(xn).ravel(), xn, refit=True)         # Schur update + θ re-optimized
+```
+
+```{python upd-seq-plot, echo = FALSE, fig.height = 2.5}
+ku = lk.Kriging(y, X, "matern5_2")
+fig, axs = plt.subplots(1, 3, figsize=(10, 2.4), sharey=True)
+for i, ax in enumerate(axs):
+    mm, ss, *_ = ku.predict(x, return_stdev=True)
+    band(ax, x, mm, ss); ax.plot(x, mm, color=BLUE); ax.plot(x, f(x), "--", color=GREY); ax.plot(ku.X(), ku.y(), "ko")
+    ax.set_title(f"n = {len(ku.y())}", fontsize=11)
+    xn = x[[np.argmax(ss)]]
+    ax.axvline(xn[0, 0], color=RED, ls="--")
+    ku.update(f(xn).ravel(), xn, refit=True)
+plt.show()
+```
+
+## Continuous warpings (`WarpKriging`)
+
+$k(x, x') = \sigma^2 \rho\big(\phi(x) - \phi(x'); \theta\big)$: one **monotone** $\phi$ per column, fitted jointly with $\theta$.
+
+```{python warp}
+g1 = lambda x: np.sin(2*np.pi * x**3);  g2 = lambda x: np.sin(3*np.pi * x**0.5)    # fast near 1 / 0
+g3 = lambda x: np.sin(2*np.pi * (0.3*x + np.clip((x - 0.4)/0.2, 0, 1)))            # fast in [0.4, 0.6]
+grid = lambda n: np.linspace(0, 1, n).reshape(-1, 1)
+fit = lambda g, n, w: lk.WarpKriging(g(grid(n)).ravel(), grid(n), [w], "matern5_2")
+w1, w2, w3 = fit(g1, 8, "kumaraswamy"), fit(g2, 12, "boxcox"), fit(g3, 12, "knots(0.4:0.6)")
+```
+
+```{python warp-plot, echo = FALSE, fig.height = 2.9}
+xf = np.linspace(0, 1, 300); rmse = lambda a, b: np.sqrt(np.mean((np.ravel(a) - np.ravel(b))**2))
+(a, b), lam, s = np.exp(np.ravel(w1.warp_params())), np.ravel(w2.warp_params())[0], np.exp(np.ravel(w3.warp_params()))
+phis = [(lambda u: 1 - (1 - u**a)**b, rf"$1-(1-x^a)^b$,  a = {a:.2f}, b = {b:.2f}"),
+        (lambda u: (np.maximum(u, 1e-10)**lam - 1) / lam, rf"$(x^\lambda-1)/\lambda$,  $\lambda$ = {lam:.2f}"),
+        (lambda u: np.interp(u, [0, .4, .6, 1], np.r_[0, np.cumsum(s * [.4, .2, .4])]), "slopes " + ", ".join(f"{v:.2f}" for v in s))]
+fig, axs = plt.subplots(2, 3, figsize=(10, 2.9), sharex=True, gridspec_kw={"height_ratios": [1.5, 1]})
+for j, (g, w, name) in enumerate([(g1, w1, "kumaraswamy"), (g2, w2, "boxcox"), (g3, w3, "knots(0.4:0.6)")]):
+    ax = axs[0, j]; Xw = np.asarray(w.X()); yw = g(Xw).ravel()
+    mk = lk.Kriging(yw, Xw, "matern5_2").predict(xf.reshape(-1, 1), return_stdev=False)[0].ravel()
+    mm, ss, *_ = w.predict(xf.reshape(-1, 1), return_stdev=True); mm, ss = np.ravel(mm), np.ravel(ss)
+    band(ax, xf, mm, ss, lab=None); ax.plot(xf, g(xf), "--", color=GREY, lw=1)
+    ax.plot(xf, mk, color=ORANGE, lw=1.2, label="Kriging"); ax.plot(xf, mm, color=BLUE, label="WarpKriging"); ax.plot(Xw, yw, "ko", ms=4)
+    ax.set_title(f"{name}: RMSE {rmse(mk, g(xf)):.3f} → {rmse(mm, g(xf)):.3f}", fontsize=10)
+    phi, lab = phis[j]; p0, p1 = phi(np.array([0., 1.])); n01 = lambda u: (phi(u) - p0) / (p1 - p0)
+    ax = axs[1, j]; ax.plot(xf, xf, ":", color=GREY); ax.plot(xf, n01(xf), color=RED, lw=2); ax.plot(Xw, n01(Xw), "ko", ms=3)
+    ax.set_title(lab, fontsize=9)
+axs[0, 0].legend(fontsize=7, loc="lower left"); axs[1, 0].set_ylabel("φ (rescaled)", fontsize=9)
+plt.tight_layout(); plt.show()
+```
+
+<div class="tiny">Dashed: truth. φ is steep where the function varies fast: one θ then fits the whole axis.<br>
+`knots`: positions given here; `knots(K)` spaces them uniformly.</div>
+
+## Discrete warpings: `categorical`, `ordinal`
+
+```{python cat-data, echo = FALSE}
+rng = np.random.default_rng(2)
+curves = [lambda x: np.sin(6 * x), lambda x: np.sin(6 * x) + 0.3,     # level 1 = level 0, shifted
+          lambda x: np.sin(6 * x + 2), lambda x: 2 * x - 1]           # levels 2, 3: different
+lev = np.repeat(np.arange(4), [12, 3, 12, 12]); xc = rng.uniform(size=lev.size)
+yc = np.array([curves[l](v) for l, v in zip(lev, xc)]); Xc = np.column_stack([lev, xc]).astype(float)
+zt = np.array([0, 0.05, 0.1, 0.9, 1.0]); h = lambda l, x: np.sin(5 * zt[l] + 4 * x)    # hidden, uneven positions
+lo = np.repeat(np.arange(5), 3); xo = np.random.default_rng(3).uniform(size=lo.size)
+yo = h(lo, xo); Xo = np.column_stack([lo, xo]).astype(float)
+```
+
+```{python cat}
+wc = lk.WarpKriging(yc, Xc, ["categorical(4,2)", "none"], "matern5_2")  # level → point in R²
+wo = lk.WarpKriging(yo, Xo, ["ordinal(5)", "none"], "matern5_2")        # level → z₀ < … < z₄
+```
+
+```{python cat-plot, echo = FALSE, fig.height = 3.9}
+xs = np.linspace(0, 1, 200); cols = [BLUE, RED, ORANGE, TEAL, GREY]
+at = lambda m, l: [np.ravel(v) for v in m.predict(np.column_stack([np.full(200, float(l)), xs]), return_stdev=True)[:2]]
+def curve(ax, m, s, col, lab=None):
+    band(ax, xs, m, s, col=col, lab=None); ax.plot(xs, m, color=col, label=lab)
+E = np.asarray(wc.warp_params()).reshape(4, 2, order="F"); th_c = np.asarray(wc.theta()).ravel()[:2]
+m52 = lambda u: (1 + np.sqrt(5) * u + 5 * u**2 / 3) * np.exp(-np.sqrt(5) * u)
+Cl = np.array([[np.prod(m52(np.abs(E[i] - E[j]) / th_c)) for j in range(4)] for i in range(4)])
+fig, axs = plt.subplots(2, 3, figsize=(10, 3.9), gridspec_kw={"width_ratios": [1.2, 1.2, 0.9]})
+ax = axs[0, 0]
+for l in range(4):
+    curve(ax, *at(wc, l), cols[l], f"level {l}"); ax.plot(xc[lev == l], yc[lev == l], "o", color=cols[l], ms=3)
+ax.set_title("categorical: 4 levels, 39 points", fontsize=10); ax.legend(fontsize=6, ncol=2, loc="lower left")
+ax = axs[0, 1]; t1 = curves[1](xs)
+k1 = lk.Kriging(yc[lev == 1], xc[lev == 1].reshape(-1, 1), "matern5_2")
+p0, s0 = [np.ravel(v) for v in k1.predict(xs.reshape(-1, 1), return_stdev=True)[:2]]; p1, s1 = at(wc, 1)
+ax.plot(xs, t1, "--", color=GREY)
+curve(ax, p0, s0, ORANGE, f"level 1 alone: RMSE {rmse(p0, t1):.2f}")
+curve(ax, p1, s1, RED, f"categorical: RMSE {rmse(p1, t1):.2f}")
+ax.plot(xc[lev == 1], yc[lev == 1], "o", color=RED); ax.legend(fontsize=7, loc="lower left")
+ax.set_title("level 1 (3 points) borrows from level 0", fontsize=10)
+ax = axs[0, 2]; ax.imshow(Cl, cmap="Blues", vmin=0, vmax=1); ax.set_xticks(range(4)); ax.set_yticks(range(4))
+for i in range(4):
+    for j in range(4): ax.text(j, i, f"{Cl[i, j]:.2f}", ha="center", va="center", fontsize=7, color="white" if Cl[i, j] > 0.6 else "black")
+ax.set_title("learned level correlation", fontsize=10)
+ko = lk.Kriging(yo, Xo, "matern5_2"); T = np.concatenate([h(l, xs) for l in range(5)])
+for ax, m, name in [(axs[1, 0], ko, "Kriging on the level index"), (axs[1, 1], wo, "ordinal")]:
+    for l in range(5):
+        ax.plot(xs, h(l, xs), "--", color=cols[l], lw=0.8); curve(ax, *at(m, l), cols[l], f"{l}")
+        ax.plot(xo[lo == l], yo[lo == l], "o", color=cols[l], ms=3)
+    ax.set_title(f"{name}: RMSE {rmse(np.concatenate([at(m, l)[0] for l in range(5)]), T):.2f}", fontsize=10)
+axs[1, 0].legend(fontsize=6, ncol=5, loc="lower left", columnspacing=0.8, handlelength=1)
+z = np.r_[0, np.cumsum(np.exp(np.ravel(wo.warp_params())))]; z = z / z[-1]
+ax = axs[1, 2]
+for yy, v in [(2, np.arange(5) / 4), (1, z), (0, zt)]:
+    ax.plot([0, 1], [yy, yy], color="#cccccc", lw=1, zorder=0); ax.scatter(v, np.full(5, yy), c=cols, s=28)
+ax.set_yticks([2, 1, 0], ["index", "learned z", "truth"]); ax.set_ylim(-0.6, 2.6)
+ax.set_title("level positions (rescaled)", fontsize=10)
+plt.tight_layout(); plt.show()
+```
+
+<div class="tiny">Dashed: truth; bands: 95 % CI. `ordinal` (5 levels, 3 points each) finds that levels 0–2 are close and far from 3–4; the plain index
+forces equal gaps. Parameters: L·q for `categorical(L,q)`, L − 1 for `ordinal(L)`.</div>
+
+## Neural warping: `MLPKriging`
+
+One network $\Phi$ for **all** columns, so $\rho\big(\Phi(x) - \Phi(x'); \theta\big)$ can follow oblique, curved shapes.
+
+```{python mlp, eval = FALSE}
+r = lambda X, c: np.hypot(X[:, 0] - c, X[:, 1] - c)          # oblique moon: disc minus shifted disc
+moon = lambda X: np.tanh(20 * np.maximum(r(X, 0.5 - 0.05/2**.5) - 0.38, 0.30 - r(X, 0.5 + 0.15/2**.5)))
+lk.MLPKriging(y, X, hidden_dims=[16, 8], activation="tanh", kernel="matern5_2")
+```
+
+```{python mlp-plot, echo = FALSE, fig.height = 3.3}
+D = read_csv("moon.csv"); D = {k: v[D["n"] <= 200] for k, v in D.items()}; ns = np.unique(D["n"]); Dm = read_csv("moon_maps.csv")
+u = np.linspace(0, 1, 60); G = np.stack(np.meshgrid(u, u), -1).reshape(-1, 2)
+rd = lambda c: np.hypot(G[:, 0] - c, G[:, 1] - c)
+tg = np.tanh(20 * np.maximum(rd(0.5 - 0.05/2**.5) - 0.38, 0.30 - rd(0.5 + 0.15/2**.5)))
+fig = plt.figure(figsize=(10, 3.3)); left, right = fig.add_gridspec(1, 2, width_ratios=[1.75, 1], wspace=0.12, left=0.03, right=0.99, bottom=0.1, top=0.93)
+left = left.subgridspec(2, 4, wspace=0.05, hspace=0.2); right = right.subgridspec(2, 1, hspace=0.45)
+for j, n in enumerate([30, 50, 100, 200]):
+    sel = Dm["n"] == n; Xm = np.random.default_rng(int(Dm["seed"][sel][0])).uniform(size=(n, 2))
+    for i, name in enumerate(["Kriging", "MLPKriging"]):
+        v = Dm[name][sel]; ax = fig.add_subplot(left[i, j])
+        ax.imshow(v.reshape(60, 60), origin="lower", extent=(0, 1, 0, 1), cmap="RdBu_r", vmin=-1.3, vmax=1.3)
+        ax.contour(u, u, tg.reshape(60, 60), [0], colors="k", linewidths=0.8, linestyles="--")
+        ax.plot(Xm[:, 0], Xm[:, 1], "k.", ms=1.5); ax.set_xticks([]); ax.set_yticks([])
+        ax.set_title((f"n = {n}: " if i == 0 else "") + f"{rmse(v, tg):.3f}", fontsize=9)
+        if j == 0: ax.set_ylabel(name, fontsize=10)
+for i, (col, title) in enumerate([("rmse", "RMSE, 20 random designs (line: median)"), ("coverage", "coverage of the 95 % interval")]):
+    ax = fig.add_subplot(right[i])
+    for name, c, dx in [("Kriging", ORANGE, 0.95), ("MLPKriging", BLUE, 1.05)]:
+        k = D["method"] == name; ax.plot(D["n"][k] * dx, D[col][k], ".", color=c, ms=4, alpha=0.4, mew=0)
+        ax.plot(ns * dx, [np.median(D[col][k & (D["n"] == n)]) for n in ns], "-", color=c, lw=2, label=name)
+    ax.set_xscale("log"); ax.set_title(title, fontsize=9)
+    if i: ax.axhline(0.95, ls="--", color=GREY, lw=1)
+    else: ax.set_yscale("log"); ax.set_yticks([0.03, 0.1, 0.3], ["0.03", "0.1", "0.3"]); ax.legend(fontsize=7, loc="lower left")
+    ax.minorticks_off(); ax.set_xticks(ns, ["n = 30"] + [f"{int(n)}" for n in ns[1:]]); ax.tick_params(labelsize=8)
+plt.show()
+```
+
+<div class="tiny">Dashed: true contour; titles: RMSE. Clear gain only around n = 100 (−28 %, 18 designs out of 20); no clear winner at 50<br>
+and 200; Kriging wins at 30. Fit 17× slower at n = 100 (`bench.py moon`).</div>
+
+## Large designs
+
+| Method | Cost | Approximates | Dimension |
+|---|---|---|---|
+| `method="vecchia(m)"` | $O(n\,m^3)$ / evaluation | local conditioning (m neighbours) | degrades for $d \gtrsim 5$ |
+| `method="nystrom(k)"` | $O(n\,k^2)$ / evaluation | global low rank (k landmarks) | robust |
+| `NestedKriging` | $O(n^3/p^2)$ | p exact sub-models + aggregation | robust |
+| `Kriging.subsetOfData` | exact on $n_{max}$ points | nothing: points discarded | — |
+
+```{python large-api, eval = FALSE}
+lk.Kriging(y, X, "matern5_2")                                  # exact, O(n³)
+lk.Kriging(y, X, "matern5_2", method="vecchia(30)")            # predict(..., method="vecchia")
+lk.Kriging(y, X, "matern5_2", method="nystrom(50)")            # predict(..., method="nystrom")
+lk.NestedKriging(y, X, "matern5_2", nb_groups=n // 250)        # "NK" aggregation by default
+idx = lk.Kriging.subsetOfData(X, n_max=2000, method="kmeans", seed=123).ravel()
+```
+
+The method is **explicit at every step**: an approximate fit keeps no exact factorization.
+
+## Large designs: what each method keeps of R
+
+<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 2px 16px; font-size: 13px; text-align: center;">
+<div>`vecchia(m)`<br><img src="`r file.path(img, 'scalability_vecchia.png')`" style="width: 100%;"></div>
+<div>`nystrom(k)`<br><img src="`r file.path(img, 'scalability_nystrom.png')`" style="width: 100%;"></div>
+<div>`NestedKriging`<br><img src="`r file.path(img, 'scalability_nested.png')`" style="width: 100%;"></div>
+<div>`subsetOfData`<br><img src="`r file.path(img, 'scalability_subsetofdata.png')`" style="width: 100%;"></div>
+</div>
+
+<div class="tiny">Columns: (a) points coupled with $x_i$; (b) part of $R$ kept; (c) $|\tilde R - R|$, the covariance
+error the fit implicitly assumes. n = 160, toy sizes (m = 8, k = 16, p = 6, $n_{max}$ = 40). NestedKriging drops
+exactly the cross-group terms, coupled again by the aggregation at prediction time. Source: `docs/math/Scalability.md`.</div>
+
+## Large designs: measured cost and accuracy
+
+```{python large-plot, echo = FALSE, fig.height = 3}
+D = read_csv("large_n.csv")
+fig, axs = plt.subplots(1, 2, figsize=(10, 2.9))
+for name, c in zip(["exact", "vecchia(30)", "nystrom(50)", "NestedKriging"], [GREY, BLUE, ORANGE, TEAL]):
+    sel = D["method"] == name
+    axs[0].loglog(D["n"][sel], D["fit_s"][sel], "o-", color=c, label=name)
+    axs[1].loglog(D["n"][sel], D["rmse"][sel], "o-", color=c)
+axs[0].set_title("fit time (s)", fontsize=11); axs[1].set_title("test RMSE", fontsize=11)
+axs[1].legend(*axs[0].get_legend_handles_labels(), fontsize=9, loc="upper left", bbox_to_anchor=(1, 1))
+ns = np.unique(D["n"])
+for a in axs: a.set_xlabel("n"); a.minorticks_off(); a.set_xticks(ns, [str(int(v)) for v in ns])
+plt.tight_layout(); plt.show()
+```
+
+<div class="tiny">d = 3, smooth function, 4 cores, one repetition (`bench.py large`): orders of magnitude, not a reference
+measurement. Here NestedKriging is both the fastest and close to exact; Nystrom (k = 50) loses accuracy, as
+expected from a low rank approximation with short ranges.</div>
+
+# scikit-learn
+
+## `pylibkriging.sklearn`: pipelines and hyperparameter search
+
+```{python sk}
+from pylibkriging.sklearn import KrigingRegressor
+from sklearn.model_selection import GridSearchCV
+rng = np.random.default_rng(0); Xs = rng.uniform(size=(60, 2)); ys = branin(Xs)
+gs = GridSearchCV(KrigingRegressor(), {"kernel": ["exp", "matern3_2", "matern5_2", "gauss"],
+                                       "regmodel": ["constant", "quadratic"]},
+                  cv=5, scoring="neg_root_mean_squared_error").fit(Xs, ys)   # sklearn order: (X, y)
+mu, sd = gs.best_estimator_.predict(Xs[:3], return_std=True)
+```
+
+```{python sk-plot, echo = FALSE, fig.height = 2.5}
+r = gs.cv_results_
+fig, ax = plt.subplots(figsize=(10, 2.5))
+lab = [f'{p["kernel"]} / {p["regmodel"][:5]}' for p in r["params"]]
+ax.bar(lab, -r["mean_test_score"], color=[RED if i == gs.best_index_ else BLUE for i in range(len(lab))])
+ax.set_ylabel("RMSE (5-fold CV)"); ax.set_yscale("log"); ax.tick_params(labelsize=9)
+plt.setp(ax.get_xticklabels(), rotation=12, ha="right")
+ax.set_title(f"best: {gs.best_params_}", fontsize=10); plt.tight_layout(); plt.show()
+```
+
+# Comparison with other packages
+
+## Python ecosystem
+
+<div class="small">
+
+| Package | Objectives | Noise | Large n | Strength | libKriging counterpart |
+|---|---|---|---|---|---|
+| **pylibkriging** | LL, LOO, LMP | nugget, heterogeneous | Vecchia, Nystrom, nested, subset | speed, Schur update/simulate, warping, 6 languages | — |
+| scikit-learn | LL | `WhiteKernel` | — | composable kernels, standard API | `noise="nugget"`, `KrigingRegressor` |
+| GPy | LL | yes | inducing points | sparse GPs | `method="nystrom(k)"` |
+| GPflow | LL / ELBO, MCMC | yes | variational | full Bayesian (HMC) | `objective="LMP"` |
+| GPyTorch | LL / ELBO | yes | CG/Lanczos, GPU, SVGP | GPU scaling | `nystrom(k)`, `NestedKriging` |
+| SMT | LL | yes | KPLS | dimension reduction | — |
+| OpenTURNS | LL | yes | — | full uncertainty workflow | `simulate` |
+
+</div>
+
+<div class="tiny">Qualitative summary from `docs/comparisons/` (one notebook per package). Out of libKriging's scope:
+GPU, variational GPs, composed kernels (sum / product).</div>
+
+## pylibkriging vs scikit-learn (borehole, d = 8)
+
+```{python skcomp, echo = FALSE, fig.height = 2.9}
+D = read_csv("sklearn_borehole.csv"); ns = np.unique(D["n"])
+fig, axs = plt.subplots(1, 2, figsize=(10, 2.8))
+for j, (lab, c, tc, ec) in enumerate([("pylibkriging (BFGS4)", BLUE, "lk_fit_s", "lk_rmse"),
+                                      ("scikit-learn (4 starts)", ORANGE, "sk_fit_s", "sk_rmse")]):
+    for ax, col in zip(axs, [tc, ec]):
+        ax.loglog(D["n"] * (1 + 0.04 * (2 * j - 1)), D[col], ".", color=c, alpha=0.4)
+        ax.loglog(ns, [np.median(D[col][D["n"] == n]) for n in ns], "o-", color=c, label=lab)
+axs[0].set_title("fit time (s)", fontsize=11); axs[1].set_title("test RMSE (2000 points)", fontsize=11)
+axs[0].legend()
+for a in axs: a.set_xlabel("n"); a.minorticks_off(); a.set_xticks(ns, [str(int(v)) for v in ns])
+plt.tight_layout(); plt.show()
+```
+
+<div class="tiny">Anisotropic Matérn 5/2, constant trend (`normalize_y=True` for scikit-learn), interpolation, 4 starts
+on both sides, 3 repetitions (dots: repetitions, line: median), 4 cores (`bench.py sklearn`). scikit-learn's range and
+variance bounds are set by hand: other bounds change its result. Full multi-package protocol (GPy, GPyTorch, SMT,
+OpenTURNS…): `bench/comparison`, run in CI.</div>
+
+# Focus: the benchmark of Rumsey et al. (Morris)
+
+## The paper and its protocol
+
+> Rumsey, K. N., Gibson, G. C., Francom, D., & Morris, R. (2025).
+> *All emulators are wrong, many are useful, and some are more useful than others:
+> a reproducible comparison of computer model surrogates.* arXiv:2512.09060.
+
+- R package **`duqling`**: reproducible simulation studies, inputs rescaled automatically.
+- 60 test functions, $d$ = 1 to 100; maximin LHS designs, $n_{train} \in \{500, 1000\}$;
+  noise-to-signal ratio NSR $\in \{0, 0.1\}$; 10 replications; 1000 test points;
+  **the paper's seeds** (same data for every method).
+- **NSR** (noise-to-signal ratio): training outputs are $y_i = f(x_i) + \varepsilon_i$,
+  $\varepsilon_i \sim \mathcal N(0, \tau^2)$ with $\tau^2 = \mathrm{NSR} \times \mathrm{Var}\big(f(x_1), \dots, f(x_n)\big)$
+  (variance of the true function over the training design). NSR = 0: deterministic simulator;
+  NSR = 0.1: noise standard deviation ≈ 32 % of the function's.
+- Score: **CRPS** (next slide); methods ranked within each scenario, ranks averaged.
+- 32 methods from the paper + libKriging = 33.
+
+libKriging setup, fixed before any result, default settings (R binding, the protocol's language):
+
+```{r, eval = FALSE}
+Kriging(y, X, kernel = "matern5_2", regmodel = "constant", normalize = TRUE,
+        optim = "BFGS4", objective = "LL", noise = "nugget")
+```
+
+## The score: CRPS
+
+The **continuous ranked probability score** compares a predictive distribution $F$ with the
+value $y$ that actually occurs:
+
+$$
+\mathrm{CRPS}(F, y) = \int_{-\infty}^{+\infty} \big(F(z) - \mathbf 1\{z \ge y\}\big)^2\, dz
+$$
+$$
+F = \mathcal N(\mu,\sigma^2):\quad \mathrm{CRPS} = \sigma\Big[u\big(2\Phi(u)-1\big) + 2\varphi(u) - \tfrac1{\sqrt\pi}\Big],\ u = \tfrac{y-\mu}{\sigma}
+$$
+
+```{r crps, echo = FALSE, fig.width = 10, fig.height = 2.3}
+crps <- function(mu, s, y) { u <- (y - mu) / s; s * (u * (2 * pnorm(u) - 1) + 2 * dnorm(u) - 1 / sqrt(pi)) }
+z <- seq(-4, 4, length.out = 400); yobs <- 0.5
+cases <- list(c(0.4, 0.3, "sharp and right"), c(0.4, 1.5, "right but vague"), c(-1.5, 0.3, "sharp but wrong"))
+par(mfrow = c(1, 3), mar = c(3.5, 3.5, 2.2, 0.5), mgp = c(2.2, 0.7, 0))
+for (cs in cases) {
+  mu <- as.numeric(cs[1]); s <- as.numeric(cs[2]); Fz <- pnorm(z, mu, s); H <- as.numeric(z >= yobs)
+  plot(z, Fz, type = "n", ylim = c(0, 1), xlab = "z", ylab = "", las = 1,
+       main = sprintf("%s: CRPS = %.2f", cs[3], crps(mu, s, yobs)), cex.main = 1)
+  polygon(c(z, rev(z)), c(Fz, rev(H)), col = "#d1495b55", border = NA)
+  lines(z, Fz, col = "#2a6fdb", lwd = 2); lines(z, H, lwd = 2)
+  legend("topleft", c("predictive CDF F", "observed y (step)", "area: CRPS"), col = c("#2a6fdb", "black", "#d1495b88"),
+         lwd = c(2, 2, 8), bty = "n", cex = 0.75)
+}
+```
+
+<div class="small">Rewards a mean close to $y$ **and** a well calibrated spread; in the units of $y$ (MAE for a
+point forecast). `duqling` estimates it from 1000 predictive draws per test point, scaled by the function's
+standard deviation; lower is better.</div>
+
+## Results: mean CRPS rank (33 methods)
+
+```{r duq-bars, echo = FALSE, fig.width = 10, fig.height = 2.5}
+sc <- c("n500-NSR0", "n500-NSR0.1", "n1000-NSR0", "n1000-NSR0.1")
+lab <- c("n = 500, NSR = 0", "n = 500, NSR = 0.1", "n = 1000, NSR = 0", "n = 1000, NSR = 0.1")
+par(mfrow = c(1, 4), mar = c(3.5, 5.5, 2, 0.5))
+for (i in seq_along(sc)) {
+  d <- read.delim(file.path(duq, paste0("summary-", sc[i], ".tsv")))
+  d <- head(d[order(d$mean_rank_CRPS), ], 8)
+  col <- ifelse(d$method == "libkriging", "#2a6fdb", ifelse(d$method == "rgasp", "#edae49", "grey75"))
+  barplot(rev(d$mean_rank_CRPS), names.arg = rev(d$method), horiz = TRUE, las = 1, col = rev(col),
+          border = NA, xlim = c(0, 13), main = lab[i], cex.names = 0.9, cex.main = 1)
+  mtext("mean CRPS rank", side = 1, line = 2.3, cex = 0.7)
+}
+```
+
+<div class="tiny">
+
+```{r duq-table, echo = FALSE, results = "markup"}
+tab <- do.call(rbind, lapply(seq_along(sc), function(i) {
+  d <- read.delim(file.path(duq, paste0("summary-", sc[i], ".tsv")))
+  lk <- d[d$method == "libkriging", ]; rg <- d[d$method == "rgasp", ]
+  fl <- file.path("data", "duqling-lmp", paste0("summary-", sc[i], ".tsv"))
+  lmp <- if (file.exists(fl)) { dl <- read.delim(fl); sprintf("%.2f", dl$mean_rank_CRPS[dl$method == "libkriging_lmp"]) } else "–"
+  data.frame(scenario = lab[i], `lk rank (LL)` = sprintf("%.2f", lk$mean_rank_CRPS), `lk rank (LMP)` = lmp,
+             `rgasp rank` = sprintf("%.2f", rg$mean_rank_CRPS),
+             `ranked 1st (lk / rgasp)` = paste(lk$wins_CRPS, "/", rg$wins_CRPS),
+             `95 % coverage (lk / rgasp)` = sprintf("%.3f / %.3f", lk$median_COVER95, rg$median_COVER95),
+             check.names = FALSE)
+}))
+knitr::kable(tab, align = "lccccc")
+```
+
+</div>
+
+## libKriging with `objective = "LMP"` (n = 500)
+
+The same benchmark with the marginal posterior objective of RobustGaSP, ranked among the same 32 methods
+(`data/duqling-lmp/`, from `bench/duqling/results/libkriging_lmp__*`; LMP runs exist for n = 500 only).
+
+```{r duq-lmp, echo = FALSE, fig.width = 10, fig.height = 3.3}
+get <- function(f, m) { d <- read.delim(f); d$mean_rank_CRPS[d$method == m] }
+r <- sapply(c("n500-NSR0", "n500-NSR0.1"), function(s) c(
+  `libKriging LL` = get(file.path(duq, paste0("summary-", s, ".tsv")), "libkriging"),
+  `libKriging LMP` = get(file.path("data", "duqling-lmp", paste0("summary-", s, ".tsv")), "libkriging_lmp"),
+  `rgasp` = get(file.path("data", "duqling-lmp", paste0("summary-", s, ".tsv")), "rgasp")))
+ll <- read.delim(file.path(duq, "per-function-median-CRPS.tsv"))
+lm <- read.delim(file.path("data", "duqling-lmp", "per-function-median-CRPS.tsv"))
+mm <- merge(ll[ll$n_train == 500, c("id", "NSR", "libkriging")], lm[, c("id", "NSR", "libkriging_lmp")])
+mm <- mm[mm$libkriging > 0 & mm$libkriging_lmp > 0, ]
+layout(matrix(1:2, 1), widths = c(1, 1.3)); par(mar = c(3, 4.5, 2, 1))
+barplot(r, beside = TRUE, names.arg = c("NSR = 0", "NSR = 0.1"), col = c("#2a6fdb", "#00798c", "#edae49"),
+        border = NA, ylim = c(0, 7.5), las = 1, ylab = "mean CRPS rank", main = "rank among 33 methods", cex.main = 1)
+legend("top", rownames(r), horiz = TRUE, fill = c("#2a6fdb", "#00798c", "#edae49"), bty = "n", border = NA, cex = 0.8)
+par(mar = c(4, 4.5, 2, 1))
+plot(mm$libkriging, mm$libkriging_lmp / mm$libkriging, log = "xy", pch = ifelse(mm$NSR == 0, 1, 19), col = "#00798c",
+     xlab = "median CRPS, LL", ylab = "CRPS ratio LMP / LL", las = 1, main = "function by function", cex.main = 1)
+abline(h = 1, col = "grey40"); abline(h = c(0.95, 1.05), lty = 3, col = "grey60")
+legend("topleft", c("NSR = 0", "NSR = 0.1"), pch = c(1, 19), col = "#00798c", bty = "n", cex = 0.8)
+```
+
+<div class="small">Each objective is ranked in a separate analysis (one libKriging variant among the 32 methods).
+Median LMP / LL CRPS ratio: 1.00; within ±5 % on 59 of 60 functions. LMP fits take about 1.36 × the LL fit time.</div>
+
+## Rank profile (n = 1000, NSR = 0)
+
+<img src="`r file.path(duq, 'rankplot-CRPS-n1000-NSR0.png')`" style="height: 470px; display: block; margin: auto;">
+
+<div class="tiny">Share of scenarios where each method ranks r or better: the earlier a curve rises, the better.</div>
+
+## Function by function against rgasp
+
+```{r duq-scatter, echo = FALSE, fig.width = 10, fig.height = 4}
+pf <- read.delim(file.path(duq, "per-function-median-CRPS.tsv"))
+pf <- pf[is.finite(pf$libkriging) & is.finite(pf$rgasp) & pf$libkriging > 0 & pf$rgasp > 0, ]
+par(mfrow = c(1, 2), mar = c(4, 4.5, 2, 1))
+for (nsr in c(0, 0.1)) {
+  s <- pf[pf$NSR == nsr, ]
+  plot(s$rgasp, s$libkriging, log = "xy", pch = ifelse(s$n_train == 500, 1, 19),
+       col = "#2a6fdb", xlab = "median CRPS, rgasp", ylab = "median CRPS, libKriging",
+       main = paste("NSR =", nsr), las = 1, cex = 0.8)
+  abline(0, 1, col = "grey40"); abline(log10(2), 1, lty = 2, col = "#d1495b")
+  legend("topleft", c("n = 500", "n = 1000", "equal", "factor 2"),
+         pch = c(1, 19, NA, NA), lty = c(NA, NA, 1, 2),
+         col = c("#2a6fdb", "#2a6fdb", "grey40", "#d1495b"), bty = "n", cex = 0.8)
+}
+```
+
+<div class="small">One dot = one function × $n_{train}$ (median over 10 replications). Below the diagonal: libKriging
+better. libKriging's CRPS is lower than rgasp's in 59 % of the 2400 scenarios.</div>
+
+## Fit time on the same machine
+
+```{r duq-time, echo = FALSE, fig.width = 10, fig.height = 3.4}
+tl <- readLines(file.path(duq, "timing-rgasp.md"))
+i0 <- grep("^\\|function", tl)[1]; i1 <- i0 + 1 + which(!grepl("^\\|", tl[(i0 + 2):length(tl)]))[1] - 1
+rows <- strsplit(trimws(tl[(i0 + 2):i1]), "\\|")
+tt <- do.call(rbind, lapply(rows, function(r) { r <- trimws(r[-1])
+  data.frame(fn = r[1], d = as.numeric(r[2]), n = as.numeric(r[3]), nsr = r[4],
+             rgasp = as.numeric(r[5]), lk4 = as.numeric(r[6]), lk1 = as.numeric(r[7])) }))
+par(mar = c(4, 5.5, 1, 1), mgp = c(4, 1, 0))
+plot(tt$rgasp, tt$lk4, log = "xy", pch = ifelse(tt$n == 500, 1, 19), col = "#2a6fdb", las = 1,
+     xlim = range(c(tt$rgasp, tt$lk1)), ylim = range(c(tt$lk4, tt$lk1, tt$rgasp)),
+     xlab = "rgasp time (s)", ylab = "libKriging time (s)")
+points(tt$rgasp, tt$lk1, pch = ifelse(tt$n == 500, 2, 17), col = "#d1495b")
+for (r in c(1, 10, 30)) abline(-log10(r), 1, lty = 3, col = "grey50")
+text(c(700, 700, 700), c(700, 70, 700 / 30), c("×1", "×10", "×30"), col = "grey40", pos = 1, cex = 0.8)
+legend("topleft", c("libKriging 4 threads, n = 500", "n = 1000", "libKriging 1 thread, n = 500", "n = 1000"),
+       pch = c(1, 19, 2, 17), col = c("#2a6fdb", "#2a6fdb", "#d1495b", "#d1495b"), bty = "n", cex = 0.8)
+```
+
+<div class="small">28 cases, 4 cores, OpenBLAS (`bench/duqling/timing-rgasp.md`). Geometric mean of the time ratio
+rgasp / libKriging: 12 (n = 500) and 26 (n = 1000) on 4 threads; 6 and 13 on 1 thread.
+rgasp: 2 starts, 1 thread; libKriging: 4 starts.</div>
+
+## Summary
+
+- libKriging 2: complete Kriging (LL / LOO / LMP, noise, update, simulate, derivatives), input
+  warping, four ways to scale; one C++ core for C++, Python, R, Julia, Octave and Matlab.
+- Built for speed: compiled core, analytic gradients, parallel multi-start, cached factorization,
+  Schur updates.
+- In Python: native API + scikit-learn estimators.
+- Rumsey et al. benchmark: first by mean CRPS rank among 33 methods in all four settings,
+  6 to 26 × faster than RobustGaSP on the same machine.
+
+**Resources**: <https://github.com/libKriging/libKriging> — `docs/math/`, `docs/comparisons/`,
+`bindings/README.md`, `bench/duqling/`.
+
+## References
+
+<div class="small">
+
+- Rasmussen & Williams (2006). *Gaussian Processes for Machine Learning*. MIT Press.
+- Roustant, Ginsbourger & Deville (2012). DiceKriging, DiceOptim. *J. Stat. Softw.* 51(1).
+- Dubrule (1983). Cross validation of kriging in a unique neighborhood. *Math. Geol.* 15(6).
+- Gu, Wang & Berger (2018). Robust Gaussian stochastic process emulation. *Ann. Stat.* 46(6A).
+- Byrd, Lu, Nocedal & Zhu (1995). L-BFGS-B. *SIAM J. Sci. Comput.* 16(5).
+- Gneiting & Raftery (2007). Strictly proper scoring rules, prediction, and estimation. *JASA* 102(477).
+- Vecchia (1988). Estimation and model identification for continuous spatial processes. *JRSS B* 50(2).
+- Williams & Seeger (2001). Using the Nyström method to speed up kernel machines. *NIPS*.
+- Rullière, Durrande, Bachoc & Chevalier (2018). Nested Kriging predictions for datasets
+  with a large number of observations. *Stat. Comput.* 28.
+- Snoek, Swersky, Zemel & Adams (2014). Input warping for Bayesian optimization. *ICML*.
+- Rumsey, Gibson, Francom & Morris (2025). All emulators are wrong… arXiv:2512.09060.
+
+</div>
