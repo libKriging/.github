@@ -42,7 +42,7 @@ jobs:
       - name: Install the dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends poppler-utils imagemagick libopenblas0
+          sudo apt-get install -y --no-install-recommends poppler-utils imagemagick libopenblas0 fonts-inter
           python -m pip install -r presentation/requirements.txt
           Rscript -e 'install.packages(c("rmarkdown", "reticulate"))' -e 'library(rmarkdown); library(reticulate)'
           cd presentation

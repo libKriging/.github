@@ -14,6 +14,6 @@ request, on the branch `presentation-pdf` once merged. The benchmarks are not ru
 ```shell
 # R: rmarkdown, reticulate; Python: requirements.txt (Python 3.12, Linux x86-64)
 RETICULATE_PYTHON=$(which python3) Rscript -e 'rmarkdown::render("libKriging-ioslides.Rmd")'
-# Node.js: playwright; poppler-utils, ImageMagick
+# Node.js: playwright; poppler-utils, ImageMagick; font of the figures: Inter (fonts-inter)
 node make-pdf.js
 ```
