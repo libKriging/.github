@@ -1,5 +1,5 @@
 // libKriging-ioslides.html -> libKriging-ioslides.pdf (one page per slide, same layout as on screen)
-// and ../profile/libKriging-slides.png (preview linked from the organization page).
+// and libKriging-slides.png (preview linked from the organization page).
 // The print mode of ioslides changes the layout, hence one PDF per slide, merged with pdfunite.
 // Usage: node make-pdf.js   (requires playwright; pdfunite, pdftoppm: poppler-utils; montage: ImageMagick)
 const { chromium } = require('playwright');
@@ -43,7 +43,7 @@ const PREVIEW = [1, 13, 22, 24, 26, 36]; // slides shown in the preview
     execFileSync('pdftoppm', ['-r', '64', '-png', '-singlefile', '-f', i, '-l', i, pdf, out].map(String));
     return out + '.png';
   });
-  execFileSync('montage', [...pngs, '-tile', '3x', '-geometry', '+6+6', '-background', '#cccccc', path.join(__dirname, '../profile/libKriging-slides.png')]);
+  execFileSync('montage', [...pngs, '-tile', '3x', '-geometry', '+6+6', '-background', '#cccccc', path.join(__dirname, 'libKriging-slides.png')]);
   fs.rmSync(tmp, { recursive: true });
   console.log(n + ' slides -> ' + pdf);
 })();

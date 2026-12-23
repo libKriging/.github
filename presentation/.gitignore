@@ -1,2 +1,6 @@
 libKriging-ioslides.html
 libKriging-ioslides_files/
+libKriging-ioslides.pdf
+libKriging-slides.png
+node_modules/
+__pycache__/
