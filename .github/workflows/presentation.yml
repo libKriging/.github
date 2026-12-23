@@ -37,6 +37,7 @@ jobs:
 
       - uses: r-lib/actions/setup-r@v2
         with:
+          r-version: '4.6.2'
           use-public-rspm: true
 
       - name: Install the dependencies
@@ -44,7 +45,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends poppler-utils imagemagick libopenblas0 fonts-inter
           python -m pip install -r presentation/requirements.txt
-          Rscript -e 'install.packages(c("rmarkdown", "reticulate"))' -e 'library(rmarkdown); library(reticulate)'
+          # CRAN as of a fixed date: knitr 1.53 (2026-12-23) stops with R 4.6 on a Python chunk without output
+          # ("attempt to set an attribute on NULL")
+          Rscript -e 'install.packages(c("rmarkdown", "reticulate"), repos = "https://packagemanager.posit.co/cran/__linux__/noble/2026-12-22")' -e 'library(rmarkdown); library(reticulate)'
           cd presentation
           npm install --no-save --no-package-lock playwright@1.63.0
           npx playwright install --with-deps chromium
