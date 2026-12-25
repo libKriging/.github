@@ -148,8 +148,8 @@ p = <b>predict</b>(k, Xn; return_stdev=true)</pre>
 </div>
 
 <div class="small">Same C++ core, same defaults (`regmodel="constant"`, `optim="BFGS4"`, `objective="LL"`), same
-fitted values. Every method per language: `bindings/README.md`. The Linux Octave archive is built for Octave 6
-(Ubuntu 22.04); for another version, build from source.</div>
+fitted values. Every method per language: `bindings/README.md`. The Linux Octave archive works with Octave 6 to 11
+(Ubuntu ≥ 22.04, Debian ≥ 12).</div>
 
 ## Classes and operations
 
