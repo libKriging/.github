@@ -35,9 +35,9 @@ Version 2 (release candidate, see [Installation](#installation)):
 |---|---|
 | Python | `pip install pylibkriging` ([PyPI](https://pypi.org/project/pylibkriging/)) |
 | R | `install.packages("rlibkriging")` ([CRAN](https://cran.r-project.org/package=rlibkriging)) |
-| Julia | `Pkg.add(url="https://github.com/libKriging/JLibKriging.jl")` |
+| Julia | `Pkg.add(url="https://github.com/libKriging/JLibKriging.jl", rev="v2.0.0")` |
 | Octave | archive of the [releases](https://github.com/libKriging/libKriging/releases) |
 | Matlab | see the [instructions](https://github.com/libKriging/libKriging#mlibkriging-for-octave-and-matlab) |
 | C++ | archive of the [releases](https://github.com/libKriging/libKriging/releases), or [compilation](https://github.com/libKriging/libKriging#compilation) |
 
-Linux, macOS and Windows are supported. Until version 2.0.0 is published, PyPI and CRAN provide version 1: the packages of version 2 are those of the [2.0.0 pre-releases](https://github.com/libKriging/libKriging/releases). To upgrade, see the [migration guide](https://github.com/libKriging/libKriging/blob/master/docs/Migration-2.0.md).
+Linux, macOS and Windows are supported. Version 2.0.0 is on PyPI and on the [releases page](https://github.com/libKriging/libKriging/releases); CRAN still provides version 1. To upgrade, see the [migration guide](https://github.com/libKriging/libKriging/blob/master/docs/Migration-2.0.md).
